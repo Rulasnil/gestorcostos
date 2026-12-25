@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Demo 3 Diseños — Opción B (CSS Themes)</title>
+    <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body data-theme="1">
+    <div class="topbar">
+        <span class="brand">Propuesta Visual (Opción B — 3 Temas CSS)</span>
+        <div class="nav-links">
+            <a href="/capturar">Volver a Capturar</a>
+            <a href="/dashboard">Panel y Gráficos</a>
+        </div>
+        <div class="theme-switcher">
+            <button type="button" class="theme-pill active" data-theme-btn="1" onclick="cambiarDemo('1')">1. Corporativo</button>
+            <button type="button" class="theme-pill" data-theme-btn="2" onclick="cambiarDemo('2')">2. Editorial</button>
+            <button type="button" class="theme-pill" data-theme-btn="3" onclick="cambiarDemo('3')">3. Oscuro / Tech</button>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="hero-banner">
+            <h1 id="titulo-demo">Diseño 1 · Corporativo y Limpio</h1>
+            <p id="sub-demo">Misma funcionalidad y datos; cambia paleta, tipografía, bordes y contraste en toda la aplicación.</p>
+        </div>
+
+        <div class="grid-3">
+            <div class="kpi">
+                <div class="label">Diseño 1</div>
+                <div class="val" style="font-size:1.1rem;">Azul Corporativo</div>
+                <p style="color:var(--muted); font-size:0.85rem; margin-top:6px;">Claro, ejecutivo y de lectura rápida.</p>
+            </div>
+            <div class="kpi">
+                <div class="label">Diseño 2</div>
+                <div class="val" style="font-size:1.1rem;">Editorial Cálido</div>
+                <p style="color:var(--muted); font-size:0.85rem; margin-top:6px;">Tonos crema, terracota y tipografía serif.</p>
+            </div>
+            <div class="kpi">
+                <div class="label">Diseño 3</div>
+                <div class="val" style="font-size:1.1rem;">Oscuro / Tech</div>
+                <p style="color:var(--muted); font-size:0.85rem; margin-top:6px;">Modo oscuro de alto contraste con acento cian.</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        const info = {
+            '1': ['Diseño 1 · Corporativo y Limpio', 'Claro, ejecutivo y pensado para revisión rápida de números.'],
+            '2': ['Diseño 2 · Editorial y Cálido', 'Tonos arena/terracota, bordes redondeados y tipografía clásica.'],
+            '3': ['Diseño 3 · Oscuro y Tech', 'Alto contraste ideal para pantallas nocturnas y uso continuo en celular.']
+        };
+        function cambiarDemo(id) {
+            aplicarTema(id);
+            document.getElementById('titulo-demo').innerText = info[id][0];
+            document.getElementById('sub-demo').innerText = info[id][1];
+        }
+    </script>
+</body>
+</html>

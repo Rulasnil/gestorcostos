@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Control de Gastos — Iniciar Sesión</title>
+    <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body data-theme="1">
+    <div class="topbar">
+        <span class="brand">Control de Gastos</span>
+        <div class="theme-switcher">
+            <button type="button" class="theme-pill" data-theme-btn="1" onclick="aplicarTema('1')">Diseño 1</button>
+            <button type="button" class="theme-pill" data-theme-btn="2" onclick="aplicarTema('2')">Diseño 2</button>
+            <button type="button" class="theme-pill" data-theme-btn="3" onclick="aplicarTema('3')">Diseño 3</button>
+        </div>
+    </div>
+
+    <div class="container" style="max-width:420px; margin-top:40px;">
+        <div class="card">
+            <h2>Iniciar Sesión</h2>
+            <p style="color:var(--muted); font-size:0.88rem; margin-bottom:14px;">
+                Usuarios: <b>papa</b>, <b>esposa</b> o <b>hijo</b>.
+            </p>
+            {% if error %}
+            <div style="background:rgba(220,38,38,0.15); color:var(--danger); padding:10px; border-radius:8px; margin-bottom:12px; font-weight:600;">
+                {{ error }}
+            </div>
+            {% endif %}
+            <form method="POST" action="/login">
+                <div style="margin-bottom:12px;">
+                    <label class="lbl" for="usuario">Usuario</label>
+                    <input type="text" id="usuario" name="usuario" placeholder="papa / esposa / hijo" required>
+                </div>
+                <div style="margin-bottom:16px;">
+                    <label class="lbl" for="password">Contraseña</label>
+                    <input type="password" id="password" name="password" placeholder="••••••••" required>
+                </div>
+                <button type="submit" class="btn" style="width:100%;">Entrar</button>
+            </form>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
