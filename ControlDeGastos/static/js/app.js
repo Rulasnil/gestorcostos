@@ -109,7 +109,6 @@ async function guardarNuevaPassword() {
     }
 }
 
-// --- CORTES (INICIO Y FIN) ---
 async function cargarEstadoCorte() {
     const etq = document.getElementById('etiqueta-periodo-corte');
     const ley = document.getElementById('leyenda-cierre-corte');
@@ -120,10 +119,17 @@ async function cargarEstadoCorte() {
     if (!data.ok) return;
 
     if (etq) etq.innerText = data.periodo_texto;
-    if (ley && data.balance) {
-        ley.innerText = data.corte && data.corte.estado === 'cerrado'
-            ? `CORTE CERRADO · ${data.balance.leyenda}`
-            : `Marcador actual: ${data.balance.leyenda}`;
+    const esPareja = data.rol !== 'hijo' && data.balance && data.balance.mostrar_prestamo !== false;
+    if (ley) {
+        if (!esPareja) {
+            ley.innerText = '';
+            ley.style.display = 'none';
+        } else {
+            ley.style.display = 'block';
+            ley.innerText = data.corte && data.corte.estado === 'cerrado'
+                ? `CORTE CERRADO · ${data.balance.leyenda}`
+                : `Marcador actual: ${data.balance.leyenda}`;
+        }
     }
 }
 
@@ -160,8 +166,9 @@ async function finalizarCorte() {
     });
     const data = await res.json();
     if (data.ok) {
-        const ley = data.balance ? data.balance.leyenda : '';
-        notificar('Corte finalizado', `${data.periodo_texto} — ${ley}`);
+        const esPareja = data.rol !== 'hijo' && data.balance && data.balance.mostrar_prestamo !== false;
+        const ley = esPareja ? ` — ${data.balance.leyenda}` : '';
+        notificar('Corte finalizado', `${data.periodo_texto}${ley}`);
         await cargarEstadoCorte();
         if (typeof cargarDashboard === 'function' && document.getElementById('filtro-periodo')) {
             cargarDashboard();
@@ -180,6 +187,13 @@ async function cargarIngresosYPresupuesto() {
     if (bannerPres && data.presupuesto) {
         const p = data.presupuesto;
         const bal = data.balance_corte || {};
+        const esPareja = data.rol !== 'hijo' && bal.mostrar_prestamo !== false;
+        const badgePrestamo = esPareja
+            ? `<div style="background:var(--surface-2); padding:4px 10px; border-radius:8px; border:1px solid var(--accent); font-weight:800;">
+                   💱 Préstamo / Reembolso: ${bal.leyenda || '$0.00 MXN'}
+               </div>`
+            : '';
+
         bannerPres.innerHTML = `
             <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px;">
                 <div>
@@ -187,9 +201,7 @@ async function cargarIngresosYPresupuesto() {
                     <strong>Gastado:</strong> ${formatoMXN(p.gastos_mes)} (${p.pct_usado}%) &nbsp;|&nbsp;
                     <strong>Disponible:</strong> ${formatoMXN(p.disponible)}
                 </div>
-                <div style="background:var(--surface-2); padding:4px 10px; border-radius:8px; border:1px solid var(--accent); font-weight:800;">
-                    💱 Préstamo / Reembolso: ${bal.leyenda || '$0.00 MXN'}
-                </div>
+                ${badgePrestamo}
             </div>
             <div style="margin-top:6px; font-weight:700;">${p.alerta_presupuesto}</div>
         `;
@@ -290,6 +302,9 @@ async function cargarCatalogoCaptura() {
             } else if (esPrestamo) {
                 selectorDivision = `<span style="font-size:0.82rem; font-weight:700; color:var(--accent);">Reembolso pareja</span>`;
             } else {
+                const opcionesBenef = data.rol === 'hijo'
+                    ? `<option value="hijo">Hijo</option>`
+                    : `<option value="papa">Papá</option><option value="mama">Mamá</option><option value="hijo">Hijo</option>`;
                 selectorDivision = `
                     <div style="display:flex; gap:4px; align-items:center;">
                         <select class="select-alcance" data-concepto-id="${cp.id}" onchange="cambiarAlcanceFila(this)" style="padding:6px; font-size:0.82rem;">
@@ -297,9 +312,7 @@ async function cargarCatalogoCaptura() {
                             <option value="personal">Personal</option>
                         </select>
                         <select class="select-benef" data-concepto-id="${cp.id}" style="display:none; padding:6px; font-size:0.82rem;">
-                            <option value="papa">Papá</option>
-                            <option value="mama">Mamá</option>
-                            <option value="hijo">Hijo</option>
+                            ${opcionesBenef}
                         </select>
                     </div>
                 `;
