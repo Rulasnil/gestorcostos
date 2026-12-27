@@ -180,7 +180,6 @@ def init_db():
             (u, pwd, rol),
         )
 
-    # Categorías fijas obligatorias (Princesa y Préstamo)
     categorias_fijas = [
         ("Princesa", 1, "familiar", "familiar", ["Croquetas", "Veterinario", "Estética", "Accesorios"]),
         ("Préstamo", 1, "personal", "otro", ["Pago por pareja", "Compra encargada", "Efectivo prestado"]),
@@ -219,7 +218,6 @@ def init_db():
                 (cat_id, c),
             )
 
-    # Asegurar que exista al menos un corte abierto
     corte_abierto = cursor.execute("SELECT id FROM cortes WHERE estado = 'abierto' ORDER BY id DESC LIMIT 1").fetchone()
     if not corte_abierto:
         hoy_str = datetime.now().strftime("%Y-%m-%d")
@@ -254,15 +252,24 @@ def obtener_corte_actual(conn):
 
 
 def calcular_balance_corte(conn, corte_id, rol_visor="papa"):
-    """
-    Calcula el reembolso neto entre Papá y Mamá (Préstamo = Reembolso):
-    - Categoría 'Préstamo': lo que pagó Papá lo debe Mamá (+a favor de Papá);
-      lo que pagó Mamá lo debe Papá (+a favor de Mamá).
-    - Categoría 'Princesa': Familiar entre 3 (1/3 Papá, 1/3 Mamá, 1/3 Hijo).
-      Si Papá pagó X, Mamá debe X/3 a Papá. Si Mamá pagó Y, Papá debe Y/3 a Mamá.
-    - Resto de gastos con alcance == 'familiar': 50% Papá / 50% Mamá.
-      Si Papá pagó X, Mamá debe X/2 a Papá. Si Mamá pagó Y, Papá debe Y/2 a Mamá.
-    """
+    if rol_visor == "hijo":
+        return {
+            "mostrar_prestamo": False,
+            "favor_papa": 0.0,
+            "favor_mama": 0.0,
+            "neto_papa": 0.0,
+            "abs_neto": 0.0,
+            "leyenda": "",
+            "leyenda_papa": "",
+            "leyenda_mama": "",
+            "resumen_corto": "",
+            "total_princesa": 0.0,
+            "tercio_hijo_princesa": 0.0,
+            "total_prestamo_papa": 0.0,
+            "total_prestamo_mama": 0.0,
+            "total_familiar_50": 0.0,
+        }
+
     rows = conn.execute(
         """
         SELECT g.id, g.monto, g.alcance, g.beneficiario, u.rol AS pagador_rol, c.nombre AS categoria
@@ -275,8 +282,8 @@ def calcular_balance_corte(conn, corte_id, rol_visor="papa"):
         (corte_id,),
     ).fetchall()
 
-    favor_papa = 0.0  # Lo que Mamá le debe a Papá
-    favor_mama = 0.0  # Lo que Papá le debe a Mamá
+    favor_papa = 0.0
+    favor_mama = 0.0
     total_princesa = 0.0
     total_prestamo_papa = 0.0
     total_prestamo_mama = 0.0
@@ -289,7 +296,7 @@ def calcular_balance_corte(conn, corte_id, rol_visor="papa"):
         alcance = (r["alcance"] or "familiar").lower()
         benef = (r["beneficiario"] or "familiar").lower()
 
-        if cat_low == "préstamo" or cat_low == "prestamo":
+        if cat_low in ("préstamo", "prestamo"):
             if pagador == "papa":
                 favor_papa += monto
                 total_prestamo_papa += monto
@@ -311,7 +318,6 @@ def calcular_balance_corte(conn, corte_id, rol_visor="papa"):
             elif pagador == "esposa":
                 favor_mama += mitad
         else:
-            # Gasto personal pagado por alguien distinto al beneficiario
             if pagador == "papa" and benef == "mama":
                 favor_papa += monto
                 total_prestamo_papa += monto
@@ -319,7 +325,7 @@ def calcular_balance_corte(conn, corte_id, rol_visor="papa"):
                 favor_mama += monto
                 total_prestamo_mama += monto
 
-    neto_papa = round(favor_papa - favor_mama, 2)  # >0: Esposa debe a Papá; <0: Papá debe a Esposa
+    neto_papa = round(favor_papa - favor_mama, 2)
 
     if abs(neto_papa) < 0.01:
         leyenda_papa = "Cuentas en cero: ni tú ni tu esposa se deben reembolso en este corte."
@@ -338,6 +344,7 @@ def calcular_balance_corte(conn, corte_id, rol_visor="papa"):
     leyenda_usuario = leyenda_mama if rol_visor == "esposa" else leyenda_papa
 
     return {
+        "mostrar_prestamo": True,
         "favor_papa": round(favor_papa, 2),
         "favor_mama": round(favor_mama, 2),
         "neto_papa": neto_papa,
@@ -422,17 +429,17 @@ def deuda():
     return render_template("deuda.html", usuario=session.get("usuario"), rol=session.get("rol"))
 
 
-# --- GESTIÓN DE CORTES (INICIO Y FIN DE CORTE) ---
 @app.route("/api/corte_actual", methods=["GET"])
 @login_requerido
 def api_corte_actual():
     conn = conectar_db()
+    rol = session.get("rol")
     corte = obtener_corte_actual(conn)
     cortes_hist = [
         dict(r)
         for r in conn.execute("SELECT id, fecha_inicio, fecha_fin, estado FROM cortes ORDER BY id DESC LIMIT 20").fetchall()
     ]
-    balance = calcular_balance_corte(conn, corte["id"], session.get("rol")) if corte else {}
+    balance = calcular_balance_corte(conn, corte["id"], rol) if corte else {}
     conn.close()
 
     f_ini = fmt_fecha_es(corte["fecha_inicio"]) if corte else "-"
@@ -444,6 +451,7 @@ def api_corte_actual():
 
     return jsonify({
         "ok": True,
+        "rol": rol,
         "corte": corte,
         "periodo_texto": periodo_texto,
         "balance": balance,
@@ -459,9 +467,9 @@ def api_iniciar_corte():
     ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     conn = conectar_db()
+    rol = session.get("rol")
     abierto = conn.execute("SELECT id FROM cortes WHERE estado = 'abierto'").fetchone()
     if abierto:
-        # Si ya estaba abierto sin fin, actualizamos su fecha de inicio o cerramos el anterior si tenía datos
         cnt = conn.execute("SELECT COUNT(*) FROM gastos WHERE corte_id = ?", (abierto["id"],)).fetchone()[0]
         if cnt == 0:
             conn.execute("UPDATE cortes SET fecha_inicio = ? WHERE id = ?", (fecha_inicio, abierto["id"]))
@@ -484,12 +492,13 @@ def api_iniciar_corte():
         corte_id = cur.lastrowid
 
     corte = conn.execute("SELECT * FROM cortes WHERE id = ?", (corte_id,)).fetchone()
-    balance = calcular_balance_corte(conn, corte_id, session.get("rol"))
+    balance = calcular_balance_corte(conn, corte_id, rol)
     conn.commit()
     conn.close()
 
     return jsonify({
         "ok": True,
+        "rol": rol,
         "corte": dict(corte),
         "periodo_texto": f"De {fmt_fecha_es(fecha_inicio)} a Actualidad (Abierto)",
         "balance": balance,
@@ -503,6 +512,7 @@ def api_finalizar_corte():
     fecha_fin = (datos.get("fecha_fin") or datetime.now().strftime("%Y-%m-%d")).strip()
 
     conn = conectar_db()
+    rol = session.get("rol")
     corte = obtener_corte_actual(conn)
     if not corte:
         conn.close()
@@ -512,12 +522,13 @@ def api_finalizar_corte():
         "UPDATE cortes SET fecha_fin = ?, estado = 'cerrado' WHERE id = ?",
         (fecha_fin, corte["id"]),
     )
-    balance = calcular_balance_corte(conn, corte["id"], session.get("rol"))
+    balance = calcular_balance_corte(conn, corte["id"], rol)
     conn.commit()
     conn.close()
 
     return jsonify({
         "ok": True,
+        "rol": rol,
         "corte_id": corte["id"],
         "periodo_texto": f"De {fmt_fecha_es(corte['fecha_inicio'])} a {fmt_fecha_es(fecha_fin)}",
         "balance": balance,
@@ -575,11 +586,11 @@ def api_ping_respaldo():
     })
 
 
-# --- CATEGORÍAS Y CONCEPTOS ---
 @app.route("/api/catalogo_gastos", methods=["GET"])
 @login_requerido
 def api_catalogo_gastos():
     conn = conectar_db()
+    rol = session.get("rol")
     categorias = conn.execute(
         "SELECT id, nombre, es_fija, tipo_default, persona_default FROM categorias ORDER BY es_fija DESC, id ASC"
     ).fetchall()
@@ -587,12 +598,17 @@ def api_catalogo_gastos():
         "SELECT id, categoria_id, nombre FROM conceptos WHERE activo = 1 ORDER BY nombre"
     ).fetchall()
     usuarios = []
-    if session.get("rol") == "papa":
+    if rol == "papa":
         usuarios = [dict(r) for r in conn.execute("SELECT id, usuario, rol FROM usuarios ORDER BY id").fetchall()]
     conn.close()
 
-    por_cat = {
-        c["id"]: {
+    por_cat = {}
+    for c in categorias:
+        cat_low = (c["nombre"] or "").strip().lower()
+        # Ocultar categoría fija 'Préstamo' al perfil 'hijo'
+        if rol == "hijo" and cat_low in ("préstamo", "prestamo"):
+            continue
+        por_cat[c["id"]] = {
             "id": c["id"],
             "nombre": c["nombre"],
             "es_fija": int(c["es_fija"]),
@@ -600,14 +616,13 @@ def api_catalogo_gastos():
             "persona_default": c["persona_default"],
             "conceptos": [],
         }
-        for c in categorias
-    }
+
     for cp in conceptos:
         if cp["categoria_id"] in por_cat:
             por_cat[cp["categoria_id"]]["conceptos"].append(dict(cp))
 
     return jsonify({
-        "rol": session.get("rol"),
+        "rol": rol,
         "user_id": session.get("user_id"),
         "categorias": list(por_cat.values()),
         "usuarios": usuarios,
@@ -730,7 +745,6 @@ def api_eliminar_concepto(concepto_id):
     return jsonify({"ok": True})
 
 
-# --- CÁLCULO DE ESTADO DE PRESUPUESTO ---
 def evaluar_presupuesto_usuario(conn, usuario_id, corte_id=None):
     if corte_id:
         total_ingresos = conn.execute(
@@ -776,7 +790,6 @@ def evaluar_presupuesto_usuario(conn, usuario_id, corte_id=None):
     }
 
 
-# --- GUARDADO INMEDIATO DE UN GASTO ---
 @app.route("/api/gasto_unico", methods=["POST"])
 @login_requerido
 def api_gasto_unico():
@@ -785,6 +798,7 @@ def api_gasto_unico():
     nota = (datos.get("nota") or "").strip()
     alcance = (datos.get("alcance") or "familiar").strip().lower()
     beneficiario = (datos.get("beneficiario") or "familiar").strip().lower()
+    rol = session.get("rol")
 
     if alcance not in ("familiar", "personal"):
         alcance = "familiar"
@@ -803,7 +817,7 @@ def api_gasto_unico():
         return jsonify({"ok": False, "error": "El monto debe ser mayor a 0."}), 400
 
     usuario_objetivo = session["user_id"]
-    if session.get("rol") == "papa" and datos.get("usuario_id"):
+    if rol == "papa" and datos.get("usuario_id"):
         usuario_objetivo = int(datos["usuario_id"])
 
     conn = conectar_db()
@@ -820,6 +834,10 @@ def api_gasto_unico():
         return jsonify({"ok": False, "error": "Concepto no encontrado."}), 404
 
     cat_low = cp["categoria"].strip().lower()
+    if rol == "hijo" and cat_low in ("préstamo", "prestamo"):
+        conn.close()
+        return jsonify({"ok": False, "error": "No autorizado para registrar préstamos de pareja."}), 403
+
     if cat_low == "princesa":
         alcance = "familiar"
         beneficiario = "familiar"
@@ -841,7 +859,6 @@ def api_gasto_unico():
     )
     gasto_id = cur.lastrowid
 
-    # Regla Princesa: se divide entre 3 y 1/3 se suma automáticamente a la deuda del hijo
     cargo_hijo_princesa = 0.0
     if cat_low == "princesa":
         hijo = conn.execute("SELECT id FROM usuarios WHERE usuario = 'hijo'").fetchone()
@@ -866,12 +883,13 @@ def api_gasto_unico():
                 conn.execute("UPDATE deuda_hijo SET actualizado_en = ? WHERE id = ?", (ahora, deuda_row["id"]))
 
     estado_pres = evaluar_presupuesto_usuario(conn, usuario_objetivo, corte_id)
-    balance_corte = calcular_balance_corte(conn, corte_id, session.get("rol")) if corte_id else {}
+    balance_corte = calcular_balance_corte(conn, corte_id, rol) if corte_id else {}
     conn.commit()
     conn.close()
 
     return jsonify({
         "ok": True,
+        "rol": rol,
         "gasto_id": gasto_id,
         "concepto": cp["concepto"],
         "categoria": cp["categoria"],
@@ -886,7 +904,6 @@ def api_gasto_unico():
 @login_requerido
 def api_deshacer_gasto(gasto_id):
     conn = conectar_db()
-    # Si generó cargo automático a deuda del hijo (Princesa), lo revertimos también
     conn.execute("DELETE FROM movimientos_deuda WHERE gasto_id = ?", (gasto_id,))
     if session.get("rol") == "papa":
         conn.execute("DELETE FROM gastos WHERE id = ?", (gasto_id,))
@@ -897,7 +914,6 @@ def api_deshacer_gasto(gasto_id):
     return jsonify({"ok": True})
 
 
-# --- INGRESOS ---
 @app.route("/api/ingresos", methods=["GET", "POST"])
 @login_requerido
 def api_ingresos():
@@ -956,13 +972,13 @@ def api_ingresos():
     balance_corte = calcular_balance_corte(conn, corte_id, rol) if corte_id else {}
     conn.close()
     return jsonify({
+        "rol": rol,
         "ingresos": [dict(r) for r in rows],
         "presupuesto": estado_pres,
         "balance_corte": balance_corte,
     })
 
 
-# --- PANEL Y ANÁLISIS INTELIGENTE ---
 @app.route("/api/dashboard_datos", methods=["GET"])
 @login_requerido
 def api_dashboard_datos():
@@ -1011,6 +1027,8 @@ def api_dashboard_datos():
         filtro_usuario_sql = " AND g.usuario_id = ?"
         params.append(int(persona))
 
+    filtro_cat_hijo = " AND LOWER(c.nombre) NOT IN ('préstamo', 'prestamo')" if rol == "hijo" else ""
+
     por_categoria = [
         dict(r)
         for r in conn.execute(
@@ -1019,7 +1037,7 @@ def api_dashboard_datos():
             FROM gastos g
             JOIN conceptos cp ON g.concepto_id = cp.id
             JOIN categorias c ON cp.categoria_id = c.id
-            WHERE {filtro_tiempo_sql} {filtro_usuario_sql}
+            WHERE {filtro_tiempo_sql} {filtro_usuario_sql} {filtro_cat_hijo}
             GROUP BY c.id, c.nombre
             ORDER BY total DESC
             """,
@@ -1066,7 +1084,7 @@ def api_dashboard_datos():
             JOIN usuarios u ON g.usuario_id = u.id
             JOIN conceptos cp ON g.concepto_id = cp.id
             JOIN categorias c ON cp.categoria_id = c.id
-            WHERE {filtro_tiempo_sql} {filtro_usuario_sql}
+            WHERE {filtro_tiempo_sql} {filtro_usuario_sql} {filtro_cat_hijo}
             ORDER BY g.fecha DESC, g.id DESC
             LIMIT 200
             """,
@@ -1091,6 +1109,8 @@ def api_dashboard_datos():
         filtro_mes_sql = " AND g.usuario_id = ?"
         params_mes.append(int(persona))
 
+    filtro_cat_comp = " WHERE LOWER(c.nombre) NOT IN ('préstamo', 'prestamo')" if rol == "hijo" else ""
+
     comparativa_rows = conn.execute(
         f"""
         SELECT c.nombre AS categoria,
@@ -1099,6 +1119,7 @@ def api_dashboard_datos():
         FROM categorias c
         LEFT JOIN conceptos cp ON cp.categoria_id = c.id
         LEFT JOIN gastos g ON g.concepto_id = cp.id {filtro_mes_sql}
+        {filtro_cat_comp}
         GROUP BY c.id, c.nombre
         ORDER BY c.id
         """,
@@ -1134,7 +1155,7 @@ def api_dashboard_datos():
         FROM gastos g
         JOIN conceptos cp ON g.concepto_id = cp.id
         JOIN categorias c ON cp.categoria_id = c.id
-        WHERE {filtro_tiempo_sql} AND g.monto <= 120 {filtro_usuario_sql}
+        WHERE {filtro_tiempo_sql} AND g.monto <= 120 {filtro_usuario_sql} {filtro_cat_hijo}
         GROUP BY cp.id, cp.nombre, c.nombre
         HAVING COUNT(g.id) >= 2
         ORDER BY total_acumulado DESC
@@ -1240,7 +1261,6 @@ def api_dashboard_datos():
     })
 
 
-# --- EXPORTAR REPORTE DE CORTE PRESENTABLE EN EXCEL ---
 @app.route("/api/exportar_excel", methods=["GET"])
 @login_requerido
 def api_exportar_excel():
@@ -1290,15 +1310,16 @@ def api_exportar_excel():
             (corte_id,),
         ).fetchall()
     else:
+        filtro_cat_sql = " AND LOWER(c.nombre) NOT IN ('préstamo', 'prestamo')" if rol == "hijo" else ""
         gastos_rows = conn.execute(
-            """
+            f"""
             SELECT g.fecha AS Fecha, u.usuario AS Pago_Por, c.nombre AS Categoria, cp.nombre AS Concepto,
                    g.alcance AS Tipo, g.beneficiario AS Para_Quien, g.monto AS Monto, g.nota AS Nota
             FROM gastos g
             JOIN usuarios u ON g.usuario_id = u.id
             JOIN conceptos cp ON g.concepto_id = cp.id
             JOIN categorias c ON cp.categoria_id = c.id
-            WHERE g.corte_id = ? AND g.usuario_id = ?
+            WHERE g.corte_id = ? AND g.usuario_id = ? {filtro_cat_sql}
             ORDER BY g.fecha DESC, g.id DESC
             """,
             (corte_id, user_id),
@@ -1320,243 +1341,5 @@ def api_exportar_excel():
     ws_res = wb.active
     ws_res.title = "Resumen del Corte"
 
-    # Estilos profesionales
     fill_navy = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
-    fill_sub = PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid")
-    fill_zebra = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
-    fill_alert = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
-    font_title = Font(name="Calibri", size=15, bold=True, color="FFFFFF")
-    font_sub = Font(name="Calibri", size=11, bold=True, color="1E3A8A")
-    font_head = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    font_bold = Font(name="Calibri", size=11, bold=True)
-    font_reg = Font(name="Calibri", size=11)
-    thin_side = Side(border_style="thin", color="CBD5E1")
-    border_cell = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-    fmt_moneda = '"$"#,##0.00" MXN"'
-
-    ws_res.merge_cells("A1:D1")
-    ws_res["A1"] = "REPORTE DE CONTROL DE GASTOS FAMILIAR"
-    ws_res["A1"].font = font_title
-    ws_res["A1"].fill = fill_navy
-    ws_res["A1"].alignment = Alignment(horizontal="center", vertical="center")
-    ws_res.row_dimensions[1].height = 30
-
-    ws_res.merge_cells("A2:D2")
-    ws_res["A2"] = f"Periodo del Corte: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
-    ws_res["A2"].font = font_sub
-    ws_res["A2"].fill = fill_sub
-    ws_res["A2"].alignment = Alignment(horizontal="center", vertical="center")
-    ws_res.row_dimensions[2].height = 22
-
-    # Bloque destacado de reembolso / préstamo
-    ws_res.merge_cells("A4:D4")
-    ws_res["A4"] = f"RESULTADO DEL CORTE: {balance.get('leyenda', 'Sin movimientos')}"
-    ws_res["A4"].font = Font(name="Calibri", size=12, bold=True, color="92400E")
-    ws_res["A4"].fill = fill_alert
-    ws_res["A4"].alignment = Alignment(horizontal="center", vertical="center")
-    ws_res.row_dimensions[4].height = 26
-
-    tot_g = sum(float(r["Monto"]) for r in gastos_rows)
-    tot_i = sum(float(r["Monto"]) for r in ingresos_rows)
-    pct_usado = (tot_g / tot_i) if tot_i > 0 else 0.0
-
-    headers_res = ["Concepto del Corte", "Detalle / Regla", "Monto (MXN)", "Observaciones"]
-    ws_res.append([])
-    ws_res.append(headers_res)
-    for col_idx in range(1, 5):
-        c = ws_res.cell(row=6, column=col_idx)
-        c.font = font_head
-        c.fill = fill_navy
-        c.alignment = Alignment(horizontal="center", vertical="center")
-        c.border = border_cell
-
-    filas_resumen = [
-        ("Total Ingresos del Corte", "Presupuesto registrado", tot_i, ""),
-        ("Total Gastos del Corte", f"{pct_usado*100:.1f}% del presupuesto", tot_g, ""),
-        ("Presupuesto Disponible", "Ingresos - Gastos", tot_i - tot_g, ""),
-        ("Gastos Familiares (50% / 50%)", "División mitad Papá / mitad Mamá", balance.get("total_familiar_50", 0.0), ""),
-        ("Categoría Fija: Princesa", "División entre 3 (1/3 Hijo)", balance.get("total_princesa", 0.0), f"Cargo a deuda Hijo: {fmt_mxn(balance.get('tercio_hijo_princesa', 0.0))}"),
-        ("Préstamos pagados por Papá", "A reembolsar por Esposa", balance.get("total_prestamo_papa", 0.0), ""),
-        ("Préstamos pagados por Esposa", "A reembolsar por Papá", balance.get("total_prestamo_mama", 0.0), ""),
-        ("Saldo Neto de Reembolso", balance.get("resumen_corto", ""), balance.get("abs_neto", 0.0), balance.get("leyenda", "")),
-    ]
-
-    for idx, (c1, c2, c3, c4) in enumerate(filas_resumen, start=7):
-        ws_res.cell(row=idx, column=1, value=c1).font = font_bold if idx in (7, 8, 9, 14) else font_reg
-        ws_res.cell(row=idx, column=2, value=c2).font = font_reg
-        cell_m = ws_res.cell(row=idx, column=3, value=float(c3))
-        cell_m.number_format = fmt_moneda
-        cell_m.font = font_bold if idx in (7, 8, 9, 14) else font_reg
-        ws_res.cell(row=idx, column=4, value=c4).font = font_reg
-        for col_i in range(1, 5):
-            cell = ws_res.cell(row=idx, column=col_i)
-            cell.border = border_cell
-            if idx % 2 == 1:
-                cell.fill = fill_zebra
-
-    # Hoja 2: Detalle de Gastos
-    ws_gas = wb.create_sheet("Detalle de Gastos")
-    headers_g = ["Fecha", "Pagó", "Categoría", "Concepto", "Tipo", "Para Quién", "Monto (MXN)", "Nota"]
-    ws_gas.append(headers_g)
-    for col_i in range(1, len(headers_g) + 1):
-        c = ws_gas.cell(row=1, column=col_i)
-        c.font = font_head
-        c.fill = fill_navy
-        c.alignment = Alignment(horizontal="center")
-        c.border = border_cell
-
-    for r_idx, g in enumerate(gastos_rows, start=2):
-        vals = [
-            fmt_fecha_es(g["Fecha"]),
-            g["Pago_Por"].upper(),
-            g["Categoria"],
-            g["Concepto"],
-            g["Tipo"].capitalize(),
-            g["Para_Quien"].capitalize(),
-            float(g["Monto"]),
-            g["Nota"] or "-",
-        ]
-        for c_i, val in enumerate(vals, start=1):
-            cell = ws_gas.cell(row=r_idx, column=c_i, value=val)
-            cell.font = font_reg
-            cell.border = border_cell
-            if c_i == 7:
-                cell.number_format = fmt_moneda
-            if r_idx % 2 == 1:
-                cell.fill = fill_zebra
-
-    # Hoja 3: Ingresos
-    ws_ing = wb.create_sheet("Ingresos")
-    headers_i = ["Fecha", "Persona", "Concepto", "Monto (MXN)"]
-    ws_ing.append(headers_i)
-    for col_i in range(1, len(headers_i) + 1):
-        c = ws_ing.cell(row=1, column=col_i)
-        c.font = font_head
-        c.fill = fill_navy
-        c.alignment = Alignment(horizontal="center")
-        c.border = border_cell
-
-    for r_idx, ing in enumerate(ingresos_rows, start=2):
-        vals = [fmt_fecha_es(ing["Fecha"]), ing["Persona"].upper(), ing["Concepto"], float(ing["Monto"])]
-        for c_i, val in enumerate(vals, start=1):
-            cell = ws_ing.cell(row=r_idx, column=c_i, value=val)
-            cell.font = font_reg
-            cell.border = border_cell
-            if c_i == 4:
-                cell.number_format = fmt_moneda
-
-    # Autoajustar anchos de columnas en todas las hojas
-    for sheet in wb.worksheets:
-        for col in sheet.columns:
-            max_len = 0
-            col_letter = get_column_letter(col[0].column)
-            for cell in col:
-                if cell.coordinate in sheet.merged_cells:
-                    continue
-                val_str = str(cell.value or "")
-                if len(val_str) > max_len:
-                    max_len = len(val_str)
-            sheet.column_dimensions[col_letter].width = max(max_len + 5, 16)
-
-    output = io.BytesIO()
-    wb.save(output)
-    output.seek(0)
-
-    fecha_str = datetime.now().strftime("%Y-%m-%d")
-    return send_file(
-        output,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        as_attachment=True,
-        download_name=f"Corte_Control_Gastos_{fecha_str}.xlsx",
-    )
-
-
-# --- DEUDA DEL HIJO ---
-@app.route("/api/deuda_datos", methods=["GET"])
-@login_requerido
-def api_deuda_datos():
-    if session.get("rol") not in ("papa", "hijo"):
-        return jsonify({"error": "No autorizado"}), 403
-
-    conn = conectar_db()
-    hijo = conn.execute("SELECT id FROM usuarios WHERE usuario = 'hijo'").fetchone()
-    deuda_row = conn.execute("SELECT * FROM deuda_hijo WHERE usuario_id = ?", (hijo["id"],)).fetchone()
-    movs = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT id, tipo, monto, motivo, fecha FROM movimientos_deuda WHERE deuda_id = ? ORDER BY fecha DESC, id DESC",
-            (deuda_row["id"],),
-        ).fetchall()
-    ]
-    conn.close()
-
-    cargos = sum(m["monto"] for m in movs if m["tipo"] == "cargo")
-    abonos = sum(m["monto"] for m in movs if m["tipo"] == "abono")
-    descuentos = sum(m["monto"] for m in movs if m["tipo"] == "descuento")
-    adeudo_total = float(deuda_row["adeudo_base"]) + cargos
-    saldo_restante = max(0.0, adeudo_total - abonos - descuentos)
-
-    return jsonify({
-        "rol": session.get("rol"),
-        "adeudo_base": float(deuda_row["adeudo_base"]),
-        "cargos_extra": cargos,
-        "adeudo_total": adeudo_total,
-        "abonos": abonos,
-        "descuentos": descuentos,
-        "saldo_restante": saldo_restante,
-        "actualizado_en": deuda_row["actualizado_en"],
-        "movimientos": movs,
-    })
-
-
-@app.route("/api/deuda_movimiento", methods=["POST"])
-@login_requerido
-def api_deuda_movimiento():
-    if session.get("rol") != "papa":
-        return jsonify({"ok": False, "error": "Solo papá puede registrar cargos, abonos o descuentos."}), 403
-
-    datos = request.get_json() or {}
-    accion = datos.get("accion")
-
-    conn = conectar_db()
-    hijo = conn.execute("SELECT id FROM usuarios WHERE usuario = 'hijo'").fetchone()
-    deuda_row = conn.execute("SELECT id FROM deuda_hijo WHERE usuario_id = ?", (hijo["id"],)).fetchone()
-    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    if accion == "fijar_base":
-        try:
-            nuevo_base = float(datos.get("adeudo_base", 0))
-        except (TypeError, ValueError):
-            conn.close()
-            return jsonify({"ok": False, "error": "Monto base inválido."}), 400
-        conn.execute(
-            "UPDATE deuda_hijo SET adeudo_base = ?, actualizado_en = ? WHERE id = ?",
-            (nuevo_base, ahora, deuda_row["id"]),
-        )
-        conn.commit()
-        conn.close()
-        return jsonify({"ok": True})
-
-    tipo = datos.get("tipo")
-    motivo = (datos.get("motivo") or "").strip()
-    try:
-        monto = float(datos.get("monto", 0))
-    except (TypeError, ValueError):
-        monto = 0
-
-    if tipo not in ("cargo", "abono", "descuento") or monto <= 0:
-        conn.close()
-        return jsonify({"ok": False, "error": "Tipo o monto inválido."}), 400
-
-    conn.execute(
-        "INSERT INTO movimientos_deuda (deuda_id, tipo, monto, motivo, fecha) VALUES (?, ?, ?, ?, ?)",
-        (deuda_row["id"], tipo, monto, motivo, ahora),
-    )
-    conn.execute("UPDATE deuda_hijo SET actualizado_en = ? WHERE id = ?", (ahora, deuda_row["id"]))
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True}), 201
-
-
-if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    fill_sub = PatternFill(start_color="DBEAFE", end_color="DBEAFE
