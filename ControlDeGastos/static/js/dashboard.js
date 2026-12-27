@@ -25,9 +25,16 @@ async function cargarDashboard() {
     document.getElementById('kpi-total').innerText = `${formatoMXN(data.presupuesto.gastos)} (${data.presupuesto.pct_usado}%)`;
     document.getElementById('kpi-disponible').innerText = formatoMXN(data.presupuesto.disponible);
 
+    const esPareja = data.rol !== 'hijo' && data.balance_corte && data.balance_corte.mostrar_prestamo !== false;
     const kpiPrestamo = document.getElementById('kpi-prestamo');
-    if (kpiPrestamo && data.balance_corte) {
-        kpiPrestamo.innerText = data.balance_corte.leyenda || '$0.00 MXN';
+    if (kpiPrestamo) {
+        const cardPrestamo = kpiPrestamo.closest('.kpi');
+        if (!esPareja) {
+            if (cardPrestamo) cardPrestamo.style.display = 'none';
+        } else {
+            if (cardPrestamo) cardPrestamo.style.display = '';
+            kpiPrestamo.innerText = data.balance_corte.leyenda || '$0.00 MXN';
+        }
     }
 
     const ctxCat = document.getElementById('chart-categorias').getContext('2d');
@@ -82,7 +89,7 @@ async function cargarDashboard() {
     const boxAnalisis = document.getElementById('analisis-inteligente');
     let htmlAnalisis = '';
 
-    if (data.balance_corte && data.balance_corte.leyenda) {
+    if (esPareja && data.balance_corte && data.balance_corte.leyenda) {
         htmlAnalisis += `<div class="alerta-box" style="border-color:var(--accent); background:rgba(29,78,216,0.08);">
             💱 <strong>Balance de Reembolso / Préstamos del Corte:</strong> ${data.balance_corte.leyenda}
             (Princesa total: ${formatoMXN(data.balance_corte.total_princesa)} · 1/3 sumado a Deuda Hijo: ${formatoMXN(data.balance_corte.tercio_hijo_princesa)})
@@ -97,6 +104,9 @@ async function cargarDashboard() {
         htmlAnalisis += `<div class="alerta-box">🐜 <strong>Gasto hormiga (${h.categoria}):</strong> ${h.consejo}</div>`;
     });
 
+    if (!htmlAnalisis) {
+        htmlAnalisis = '<p style="color:var(--muted);">Sin alertas ni novedades en este corte.</p>';
+    }
     boxAnalisis.innerHTML = htmlAnalisis;
 
     const tbodyComp = document.getElementById('tbody-comparativa');
