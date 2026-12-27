@@ -26,25 +26,25 @@
     <div class="container">
         <div class="hero-banner">
             <h1>Estado de Deuda — Hijo (Sin Intereses)</h1>
-            <p>Adeudo base + Cargos (ej. reparación de bici) − Abonos − Descuentos.</p>
+            <p>Adeudo base + Cargos (incluye automáticamente 1/3 de la categoría Princesa) − Abonos − Descuentos.</p>
         </div>
 
         <div class="grid-4" style="margin-bottom:18px;">
             <div class="kpi">
                 <div class="label">Adeudo Total</div>
-                <div class="val" id="d-total">$0.00</div>
+                <div class="val" id="d-total">$0.00 MXN</div>
             </div>
             <div class="kpi">
                 <div class="label">Abonos</div>
-                <div class="val" id="d-abonos">$0.00</div>
+                <div class="val" id="d-abonos">$0.00 MXN</div>
             </div>
             <div class="kpi">
                 <div class="label">Descuentos</div>
-                <div class="val" id="d-descuentos">$0.00</div>
+                <div class="val" id="d-descuentos">$0.00 MXN</div>
             </div>
             <div class="kpi">
                 <div class="label">Saldo Restante</div>
-                <div class="val" id="d-restante">$0.00</div>
+                <div class="val" id="d-restante">$0.00 MXN</div>
             </div>
         </div>
 
@@ -52,7 +52,7 @@
         <div class="grid-2">
             <div class="card">
                 <h3>Fijar / Actualizar Adeudo Base</h3>
-                <label class="lbl" for="input-base">Adeudo inicial ($)</label>
+                <label class="lbl" for="input-base">Adeudo inicial (MXN)</label>
                 <input type="number" id="input-base" min="0" step="0.01" style="margin-bottom:10px;">
                 <button type="button" class="btn" onclick="actualizarBase()">Actualizar Adeudo Base</button>
             </div>
@@ -65,11 +65,11 @@
                         <select id="mov-tipo">
                             <option value="abono">Abono (-)</option>
                             <option value="descuento">Descuento (-)</option>
-                            <option value="cargo">Cargo extra (+ ej. Bici)</option>
+                            <option value="cargo">Cargo extra (+)</option>
                         </select>
                     </div>
                     <div>
-                        <label class="lbl" for="mov-monto">Monto ($)</label>
+                        <label class="lbl" for="mov-monto">Monto (MXN)</label>
                         <input type="number" id="mov-monto" min="0.01" step="0.01" placeholder="0.00">
                     </div>
                     <div>
@@ -122,10 +122,10 @@
         async function cargarDeuda() {
             const res = await fetch('/api/deuda_datos');
             const data = await res.json();
-            document.getElementById('d-total').innerText = `$${data.adeudo_total.toFixed(2)}`;
-            document.getElementById('d-abonos').innerText = `$${data.abonos.toFixed(2)}`;
-            document.getElementById('d-descuentos').innerText = `$${data.descuentos.toFixed(2)}`;
-            document.getElementById('d-restante').innerText = `$${data.saldo_restante.toFixed(2)}`;
+            document.getElementById('d-total').innerText = formatoMXN(data.adeudo_total);
+            document.getElementById('d-abonos').innerText = formatoMXN(data.abonos);
+            document.getElementById('d-descuentos').innerText = formatoMXN(data.descuentos);
+            document.getElementById('d-restante').innerText = formatoMXN(data.saldo_restante);
 
             const inputBase = document.getElementById('input-base');
             if (inputBase) inputBase.value = data.adeudo_base;
@@ -140,7 +140,7 @@
                     <td>${m.fecha}</td>
                     <td><strong>${m.tipo.toUpperCase()}</strong></td>
                     <td>${m.motivo || '-'}</td>
-                    <td>$${Number(m.monto).toFixed(2)}</td>
+                    <td>${formatoMXN(m.monto)}</td>
                 </tr>
             `).join('');
         }
