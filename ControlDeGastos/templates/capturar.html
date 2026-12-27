@@ -28,10 +28,25 @@
     <div class="container">
         <div class="hero-banner">
             <h1>Captura Rápida de Gastos e Ingresos</h1>
-            <p>Al escribir el monto y salir del campo (o dar Enter), el cargo se guarda al instante y evalúa tu presupuesto.</p>
+            <p>Divide gastos familiares (50%/50%), Princesa (1/3 al Hijo) o Préstamos directos entre Papá y Mamá.</p>
         </div>
 
-        <div class="card" id="banner-presupuesto">Cargando presupuesto del mes...</div>
+        <!-- BARRA DE CORTE: INICIO, FIN Y PERIODO -->
+        <div class="card">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+                <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                    <button type="button" class="btn" onclick="iniciarCorte()">🟢 Inicio de corte</button>
+                    <button type="button" class="btn-outline" onclick="finalizarCorte()">🔴 Fin de corte</button>
+                    <span id="etiqueta-periodo-corte" class="badge badge-ok" style="font-size:0.9rem; padding:6px 12px;">
+                        Cargando periodo...
+                    </span>
+                </div>
+                <div id="leyenda-cierre-corte" style="font-weight:800; color:var(--accent); font-size:0.98rem;"></div>
+            </div>
+        </div>
+
+        <!-- MARCADOR SUPERIOR: PRESUPUESTO + % + PRÉSTAMO / REEMBOLSO EN VIVO -->
+        <div class="card" id="banner-presupuesto">Cargando presupuesto y marcador de préstamo...</div>
 
         <div class="card">
             <div class="grid-3">
@@ -64,8 +79,8 @@
                     <input type="text" id="ing-concepto" placeholder="Ej. Quincena, Venta, Domingo">
                 </div>
                 <div>
-                    <label class="lbl" for="ing-monto">Monto ($)</label>
-                    <input type="number" id="ing-monto" min="0.01" step="0.01" placeholder="$ 0.00">
+                    <label class="lbl" for="ing-monto">Monto (MXN)</label>
+                    <input type="number" id="ing-monto" min="0.01" step="0.01" placeholder="$ 0.00 MXN">
                 </div>
                 <div style="display:flex; align-items:flex-end;">
                     <button type="button" class="btn" style="width:100%;" onclick="registrarIngreso()">+ Registrar Ingreso</button>
@@ -84,8 +99,27 @@
             </table>
         </div>
 
-        <!-- APARTADOS DE GASTOS CON AUTOGUARDADO -->
+        <!-- APARTADOS DE GASTOS CON AUTOGUARDADO Y BOTÓN FAMILIAR/PERSONAL -->
         <div id="contenedor-categorias"></div>
+
+        <!-- BOTÓN AL FINAL PARA VER LISTA DE GASTOS DEL CORTE -->
+        <div class="card" style="text-align:center;">
+            <button type="button" class="btn-outline" style="width:100%;" onclick="toggleListaGastosRapida()">
+                📋 Ver / Ocultar Lista de Gastos del Corte (Concepto, Precio y Qué fue)
+            </button>
+            <div id="bloque-lista-rapida" style="display:none; margin-top:14px; text-align:left;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Concepto</th>
+                            <th>Precio</th>
+                            <th>Qué fue (Categoría y División)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbody-lista-rapida"></tbody>
+                </table>
+            </div>
+        </div>
     </div>
 
     <div id="modal-password" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:2000; justify-content:center; align-items:center; padding:16px;">
