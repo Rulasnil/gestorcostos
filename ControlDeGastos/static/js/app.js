@@ -1,5 +1,13 @@
 let huboActividad = false;
 
+function formatoMXN(valor) {
+    const num = Number(valor || 0);
+    return '$' + num.toLocaleString('es-MX', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }) + ' MXN';
+}
+
 function initThemeSwitcher() {
     const saved = localStorage.getItem('cg_theme') || '1';
     aplicarTema(saved);
@@ -45,12 +53,12 @@ async function deshacerGasto(gastoId, btn) {
     const data = await res.json();
     if (data.ok) {
         if (btn && btn.closest('.toast-card')) btn.closest('.toast-card').remove();
-        notificar('Cargo cancelado', 'Se eliminó el registro.');
+        notificar('Cargo cancelado', 'Se eliminó el registro y se actualizaron los marcadores.');
         cargarIngresosYPresupuesto();
+        cargarEstadoCorte();
     }
 }
 
-// Respaldo automático cada 5 minutos mientras haya actividad
 setInterval(async () => {
     if (!huboActividad) return;
     huboActividad = false;
@@ -101,6 +109,66 @@ async function guardarNuevaPassword() {
     }
 }
 
+// --- CORTES (INICIO Y FIN) ---
+async function cargarEstadoCorte() {
+    const etq = document.getElementById('etiqueta-periodo-corte');
+    const ley = document.getElementById('leyenda-cierre-corte');
+    if (!etq && !ley) return;
+
+    const res = await fetch('/api/corte_actual');
+    const data = await res.json();
+    if (!data.ok) return;
+
+    if (etq) etq.innerText = data.periodo_texto;
+    if (ley && data.balance) {
+        ley.innerText = data.corte && data.corte.estado === 'cerrado'
+            ? `CORTE CERRADO · ${data.balance.leyenda}`
+            : `Marcador actual: ${data.balance.leyenda}`;
+    }
+}
+
+async function iniciarCorte() {
+    const fechaInput = document.getElementById('fecha-gasto');
+    const fechaInicio = fechaInput && fechaInput.value ? fechaInput.value : new Date().toISOString().split('T')[0];
+    if (!confirm(`¿Iniciar nuevo corte a partir del ${fechaInicio}?`)) return;
+
+    const res = await fetch('/api/corte/iniciar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fecha_inicio: fechaInicio })
+    });
+    const data = await res.json();
+    if (data.ok) {
+        notificar('Nuevo corte iniciado', data.periodo_texto);
+        await cargarEstadoCorte();
+        await cargarIngresosYPresupuesto();
+        if (typeof cargarDashboard === 'function' && document.getElementById('filtro-periodo')) {
+            cargarDashboard();
+        }
+    }
+}
+
+async function finalizarCorte() {
+    const fechaInput = document.getElementById('fecha-gasto');
+    const fechaFin = fechaInput && fechaInput.value ? fechaInput.value : new Date().toISOString().split('T')[0];
+    if (!confirm(`¿Finalizar el corte actual con fecha ${fechaFin}?`)) return;
+
+    const res = await fetch('/api/corte/finalizar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fecha_fin: fechaFin })
+    });
+    const data = await res.json();
+    if (data.ok) {
+        const ley = data.balance ? data.balance.leyenda : '';
+        notificar('Corte finalizado', `${data.periodo_texto} — ${ley}`);
+        await cargarEstadoCorte();
+        if (typeof cargarDashboard === 'function' && document.getElementById('filtro-periodo')) {
+            cargarDashboard();
+        }
+    }
+}
+
 async function cargarIngresosYPresupuesto() {
     const bannerPres = document.getElementById('banner-presupuesto');
     const tbodyIng = document.getElementById('tbody-ingresos');
@@ -111,24 +179,32 @@ async function cargarIngresosYPresupuesto() {
 
     if (bannerPres && data.presupuesto) {
         const p = data.presupuesto;
+        const bal = data.balance_corte || {};
         bannerPres.innerHTML = `
-            <strong>Ingresos del mes:</strong> $${p.ingresos_mes.toFixed(2)} &nbsp;|&nbsp;
-            <strong>Gastado:</strong> $${p.gastos_mes.toFixed(2)} &nbsp;|&nbsp;
-            <strong>Disponible:</strong> $${p.disponible.toFixed(2)}
-            <div style="margin-top:4px; font-weight:700;">${p.alerta_presupuesto}</div>
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px;">
+                <div>
+                    <strong>Ingresos:</strong> ${formatoMXN(p.ingresos_mes)} &nbsp;|&nbsp;
+                    <strong>Gastado:</strong> ${formatoMXN(p.gastos_mes)} (${p.pct_usado}%) &nbsp;|&nbsp;
+                    <strong>Disponible:</strong> ${formatoMXN(p.disponible)}
+                </div>
+                <div style="background:var(--surface-2); padding:4px 10px; border-radius:8px; border:1px solid var(--accent); font-weight:800;">
+                    💱 Préstamo / Reembolso: ${bal.leyenda || '$0.00 MXN'}
+                </div>
+            </div>
+            <div style="margin-top:6px; font-weight:700;">${p.alerta_presupuesto}</div>
         `;
     }
 
     if (tbodyIng) {
         if (!data.ingresos.length) {
-            tbodyIng.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">Aún no registras ingresos este mes.</td></tr>';
+            tbodyIng.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">Aún no registras ingresos en este corte.</td></tr>';
         } else {
             tbodyIng.innerHTML = data.ingresos.map(i => `
                 <tr>
                     <td>${i.fecha}</td>
                     <td>${i.persona.toUpperCase()}</td>
                     <td>${i.concepto}</td>
-                    <td><strong>$${Number(i.monto).toFixed(2)}</strong></td>
+                    <td><strong>${formatoMXN(i.monto)}</strong></td>
                 </tr>
             `).join('');
         }
@@ -156,10 +232,22 @@ async function registrarIngreso() {
     if (data.ok) {
         document.getElementById('ing-concepto').value = '';
         document.getElementById('ing-monto').value = '';
-        notificar('Ingreso registrado', `${concepto}: +$${monto.toFixed(2)}`);
+        notificar('Ingreso registrado', `${concepto}: +${formatoMXN(monto)}`);
         cargarIngresosYPresupuesto();
     } else {
         notificar('Error', data.error || 'No se pudo guardar.', true);
+    }
+}
+
+function cambiarAlcanceFila(selectEl) {
+    const cpId = selectEl.dataset.conceptoId;
+    const selBenef = document.querySelector(`.select-benef[data-concepto-id="${cpId}"]`);
+    if (!selBenef) return;
+    if (selectEl.value === 'personal') {
+        selBenef.style.display = 'inline-block';
+    } else {
+        selBenef.style.display = 'none';
+        selBenef.value = 'familiar';
     }
 }
 
@@ -184,26 +272,62 @@ async function cargarCatalogoCaptura() {
 
     cont.innerHTML = '';
     data.categorias.forEach(cat => {
-        const filas = cat.conceptos.map(cp => `
-            <div class="concepto-row">
-                <strong>${cp.nombre}</strong>
-                <input type="number" min="0" step="0.01" placeholder="$ 0.00"
-                       class="input-monto" data-concepto-id="${cp.id}"
-                       onchange="autoguardarGastoFila(this)">
-                <input type="text" placeholder="Nota opcional (ej. 1 kg)" class="input-nota" data-concepto-id="${cp.id}">
-                <button type="button" class="btn-danger-sm" title="Quitar concepto" onclick="eliminarConcepto(${cp.id})">Quitar</button>
-            </div>
-        `).join('');
+        const catLow = cat.nombre.trim().toLowerCase();
+        const esPrincesa = catLow === 'princesa';
+        const esPrestamo = catLow === 'préstamo' || catLow === 'prestamo';
 
-        const btnEliminarCat = data.rol === 'papa'
+        let badgeRegla = '<span class="badge badge-ok">Familiar 50%/50% o Personal</span>';
+        if (esPrincesa) {
+            badgeRegla = '<span class="badge badge-alerta">Fija · Familiar entre 3 (1/3 Deuda Hijo)</span>';
+        } else if (esPrestamo) {
+            badgeRegla = '<span class="badge badge-alerta">Fija · Préstamo directo a reembolsar</span>';
+        }
+
+        const filas = cat.conceptos.map(cp => {
+            let selectorDivision = '';
+            if (esPrincesa) {
+                selectorDivision = `<span style="font-size:0.82rem; font-weight:700; color:var(--accent);">Familiar (1/3 c/u)</span>`;
+            } else if (esPrestamo) {
+                selectorDivision = `<span style="font-size:0.82rem; font-weight:700; color:var(--accent);">Reembolso pareja</span>`;
+            } else {
+                selectorDivision = `
+                    <div style="display:flex; gap:4px; align-items:center;">
+                        <select class="select-alcance" data-concepto-id="${cp.id}" onchange="cambiarAlcanceFila(this)" style="padding:6px; font-size:0.82rem;">
+                            <option value="familiar" selected>Familiar (50/50)</option>
+                            <option value="personal">Personal</option>
+                        </select>
+                        <select class="select-benef" data-concepto-id="${cp.id}" style="display:none; padding:6px; font-size:0.82rem;">
+                            <option value="papa">Papá</option>
+                            <option value="mama">Mamá</option>
+                            <option value="hijo">Hijo</option>
+                        </select>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="concepto-row" style="grid-template-columns: 1.2fr 130px 180px 1fr auto;">
+                    <strong>${cp.nombre}</strong>
+                    <input type="number" min="0" step="0.01" placeholder="$ 0.00 MXN"
+                           class="input-monto" data-concepto-id="${cp.id}"
+                           onchange="autoguardarGastoFila(this)">
+                    ${selectorDivision}
+                    <input type="text" placeholder="Nota opcional" class="input-nota" data-concepto-id="${cp.id}">
+                    <button type="button" class="btn-danger-sm" title="Quitar concepto" onclick="eliminarConcepto(${cp.id})">Quitar</button>
+                </div>
+            `;
+        }).join('');
+
+        const btnEliminarCat = (data.rol === 'papa' && !cat.es_fija)
             ? `<button type="button" class="btn-danger-sm" onclick="eliminarCategoria(${cat.id})">Quitar categoría</button>`
             : '';
 
         cont.innerHTML += `
             <div class="card">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-                    <div style="display:flex; align-items:center; gap:8px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <h3 style="margin:0;">${cat.nombre}</h3>
+                        ${badgeRegla}
                         ${btnEliminarCat}
                     </div>
                     <div style="display:flex; gap:6px;">
@@ -217,41 +341,83 @@ async function cargarCatalogoCaptura() {
     });
 }
 
-// Guardado inmediato en cuanto se captura el monto y se confirma/sale del campo
 async function autoguardarGastoFila(inputEl) {
     const monto = parseFloat(inputEl.value);
     if (!(monto > 0)) return;
 
     const conceptoId = parseInt(inputEl.dataset.conceptoId, 10);
     const notaEl = document.querySelector(`.input-nota[data-concepto-id="${conceptoId}"]`);
+    const alcanceEl = document.querySelector(`.select-alcance[data-concepto-id="${conceptoId}"]`);
+    const benefEl = document.querySelector(`.select-benef[data-concepto-id="${conceptoId}"]`);
+
     const nota = notaEl ? notaEl.value.trim() : '';
+    const alcance = alcanceEl ? alcanceEl.value : 'familiar';
+    const beneficiario = benefEl ? benefEl.value : 'familiar';
     const fecha = document.getElementById('fecha-gasto').value;
     const selPersona = document.getElementById('select-persona');
     const usuarioId = selPersona ? selPersona.value : null;
 
-    // Limpiar de inmediato para evitar doble registro si vuelve a enfocar
     inputEl.value = '';
     if (notaEl) notaEl.value = '';
 
     const res = await fetch('/api/gasto_unico', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ concepto_id: conceptoId, monto, fecha, nota, usuario_id: usuarioId })
+        body: JSON.stringify({ concepto_id: conceptoId, monto, fecha, nota, alcance, beneficiario, usuario_id: usuarioId })
     });
     const data = await res.json();
     if (data.ok) {
-        const alertaPres = data.presupuesto ? data.presupuesto.alerta_presupuesto : '';
-        const esWarn = alertaPres.includes('ALERTA') || alertaPres.includes('Cuidado');
+        let extra = data.presupuesto ? data.presupuesto.alerta_presupuesto : '';
+        if (data.cargo_hijo_princesa > 0) {
+            extra += ` | Se sumó ${formatoMXN(data.cargo_hijo_princesa)} (1/3) a la deuda del Hijo.`;
+        }
+        const esWarn = extra.includes('ALERTA') || extra.includes('Cuidado');
         notificar(
-            `Cargo registrado: ${data.concepto} ($${Number(data.monto).toFixed(2)})`,
-            alertaPres,
+            `Registrado: ${data.concepto} (${formatoMXN(data.monto)})`,
+            extra,
             esWarn,
             data.gasto_id
         );
         cargarIngresosYPresupuesto();
+        cargarEstadoCorte();
+        if (document.getElementById('bloque-lista-rapida')?.style.display === 'block') {
+            cargarListaGastosRapida();
+        }
     } else {
         notificar('Error al registrar', data.error || 'No se pudo guardar.', true);
     }
+}
+
+async function toggleListaGastosRapida() {
+    const box = document.getElementById('bloque-lista-rapida');
+    if (!box) return;
+    if (box.style.display === 'none') {
+        box.style.display = 'block';
+        await cargarListaGastosRapida();
+    } else {
+        box.style.display = 'none';
+    }
+}
+
+async function cargarListaGastosRapida() {
+    const tbody = document.getElementById('tbody-lista-rapida');
+    if (!tbody) return;
+    const res = await fetch('/api/dashboard_datos?periodo=corte');
+    const data = await res.json();
+    if (!data.ultimos_gastos.length) {
+        tbody.innerHTML = '<tr><td colspan="3" style="color:var(--muted);">No hay gastos en el corte actual.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = data.ultimos_gastos.map(g => {
+        const queFue = `${g.categoria} · ${g.alcance === 'familiar' ? 'Familiar' : 'Personal (' + g.beneficiario.toUpperCase() + ')'} (Pagó: ${g.persona.toUpperCase()})`;
+        return `
+            <tr>
+                <td><strong>${g.concepto}</strong></td>
+                <td>${formatoMXN(g.monto)}</td>
+                <td>${queFue}</td>
+            </tr>
+        `;
+    }).join('');
 }
 
 async function agregarCategoria() {
@@ -317,6 +483,7 @@ async function eliminarConcepto(conceptoId) {
 
 document.addEventListener('DOMContentLoaded', () => {
     initThemeSwitcher();
+    cargarEstadoCorte();
     cargarCatalogoCaptura();
     cargarIngresosYPresupuesto();
 });
