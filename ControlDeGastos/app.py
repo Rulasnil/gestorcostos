@@ -1342,4 +1342,241 @@ def api_exportar_excel():
     ws_res.title = "Resumen del Corte"
 
     fill_navy = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
-    fill_sub = PatternFill(start_color="DBEAFE", end_color="DBEAFE
+    fill_sub = PatternFill(start_color="DBEAFE", end_color="DBEAFE", fill_type="solid")
+    fill_zebra = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    fill_alert = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    font_title = Font(name="Calibri", size=15, bold=True, color="FFFFFF")
+    font_sub = Font(name="Calibri", size=11, bold=True, color="1E3A8A")
+    font_head = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    font_bold = Font(name="Calibri", size=11, bold=True)
+    font_reg = Font(name="Calibri", size=11)
+    thin_side = Side(border_style="thin", color="CBD5E1")
+    border_cell = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    fmt_moneda = '"$"#,##0.00" MXN"'
+
+    ws_res.merge_cells("A1:D1")
+    ws_res["A1"] = "REPORTE DE CONTROL DE GASTOS FAMILIAR"
+    ws_res["A1"].font = font_title
+    ws_res["A1"].fill = fill_navy
+    ws_res["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws_res.row_dimensions[1].height = 30
+
+    ws_res.merge_cells("A2:D2")
+    ws_res["A2"] = f"Periodo del Corte: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws_res["A2"].font = font_sub
+    ws_res["A2"].fill = fill_sub
+    ws_res["A2"].alignment = Alignment(horizontal="center", vertical="center")
+    ws_res.row_dimensions[2].height = 22
+
+    fila_actual = 4
+    if rol != "hijo":
+        ws_res.merge_cells(f"A{fila_actual}:D{fila_actual}")
+        ws_res[f"A{fila_actual}"] = f"RESULTADO DEL CORTE: {balance.get('leyenda', 'Sin movimientos')}"
+        ws_res[f"A{fila_actual}"].font = Font(name="Calibri", size=12, bold=True, color="92400E")
+        ws_res[f"A{fila_actual}"].fill = fill_alert
+        ws_res[f"A{fila_actual}"].alignment = Alignment(horizontal="center", vertical="center")
+        ws_res.row_dimensions[fila_actual].height = 26
+        fila_actual += 2
+
+    tot_g = sum(float(r["Monto"]) for r in gastos_rows)
+    tot_i = sum(float(r["Monto"]) for r in ingresos_rows)
+    pct_usado = (tot_g / tot_i) if tot_i > 0 else 0.0
+
+    headers_res = ["Concepto del Corte", "Detalle / Regla", "Monto (MXN)", "Observaciones"]
+    header_row = fila_actual
+    for col_idx, h in enumerate(headers_res, start=1):
+        c = ws_res.cell(row=header_row, column=col_idx, value=h)
+        c.font = font_head
+        c.fill = fill_navy
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = border_cell
+
+    filas_resumen = [
+        ("Total Ingresos del Corte", "Presupuesto registrado", tot_i, ""),
+        ("Total Gastos del Corte", f"{pct_usado*100:.1f}% del presupuesto", tot_g, ""),
+        ("Presupuesto Disponible", "Ingresos - Gastos", tot_i - tot_g, ""),
+    ]
+    if rol != "hijo":
+        filas_resumen.extend([
+            ("Gastos Familiares (50% / 50%)", "División mitad Papá / mitad Mamá", balance.get("total_familiar_50", 0.0), ""),
+            ("Categoría Fija: Princesa", "División entre 3 (1/3 Hijo)", balance.get("total_princesa", 0.0), f"Cargo a deuda Hijo: {fmt_mxn(balance.get('tercio_hijo_princesa', 0.0))}"),
+            ("Préstamos pagados por Papá", "A reembolsar por Esposa", balance.get("total_prestamo_papa", 0.0), ""),
+            ("Préstamos pagados por Esposa", "A reembolsar por Papá", balance.get("total_prestamo_mama", 0.0), ""),
+            ("Saldo Neto de Reembolso", balance.get("resumen_corto", ""), balance.get("abs_neto", 0.0), balance.get("leyenda", "")),
+        ])
+
+    for idx, (c1, c2, c3, c4) in enumerate(filas_resumen, start=header_row + 1):
+        ws_res.cell(row=idx, column=1, value=c1).font = font_bold if idx in (header_row + 1, header_row + 2, header_row + 3, header_row + len(filas_resumen)) else font_reg
+        ws_res.cell(row=idx, column=2, value=c2).font = font_reg
+        cell_m = ws_res.cell(row=idx, column=3, value=float(c3))
+        cell_m.number_format = fmt_moneda
+        cell_m.font = font_bold if idx in (header_row + 1, header_row + 2, header_row + 3, header_row + len(filas_resumen)) else font_reg
+        ws_res.cell(row=idx, column=4, value=c4).font = font_reg
+        for col_i in range(1, 5):
+            cell = ws_res.cell(row=idx, column=col_i)
+            cell.border = border_cell
+            if idx % 2 == 1:
+                cell.fill = fill_zebra
+
+    ws_gas = wb.create_sheet("Detalle de Gastos")
+    headers_g = ["Fecha", "Pagó", "Categoría", "Concepto", "Tipo", "Para Quién", "Monto (MXN)", "Nota"]
+    ws_gas.append(headers_g)
+    for col_i in range(1, len(headers_g) + 1):
+        c = ws_gas.cell(row=1, column=col_i)
+        c.font = font_head
+        c.fill = fill_navy
+        c.alignment = Alignment(horizontal="center")
+        c.border = border_cell
+
+    for r_idx, g in enumerate(gastos_rows, start=2):
+        vals = [
+            fmt_fecha_es(g["Fecha"]),
+            g["Pago_Por"].upper(),
+            g["Categoria"],
+            g["Concepto"],
+            g["Tipo"].capitalize(),
+            g["Para_Quien"].capitalize(),
+            float(g["Monto"]),
+            g["Nota"] or "-",
+        ]
+        for c_i, val in enumerate(vals, start=1):
+            cell = ws_gas.cell(row=r_idx, column=c_i, value=val)
+            cell.font = font_reg
+            cell.border = border_cell
+            if c_i == 7:
+                cell.number_format = fmt_moneda
+            if r_idx % 2 == 1:
+                cell.fill = fill_zebra
+
+    ws_ing = wb.create_sheet("Ingresos")
+    headers_i = ["Fecha", "Persona", "Concepto", "Monto (MXN)"]
+    ws_ing.append(headers_i)
+    for col_i in range(1, len(headers_i) + 1):
+        c = ws_ing.cell(row=1, column=col_i)
+        c.font = font_head
+        c.fill = fill_navy
+        c.alignment = Alignment(horizontal="center")
+        c.border = border_cell
+
+    for r_idx, ing in enumerate(ingresos_rows, start=2):
+        vals = [fmt_fecha_es(ing["Fecha"]), ing["Persona"].upper(), ing["Concepto"], float(ing["Monto"])]
+        for c_i, val in enumerate(vals, start=1):
+            cell = ws_ing.cell(row=r_idx, column=c_i, value=val)
+            cell.font = font_reg
+            cell.border = border_cell
+            if c_i == 4:
+                cell.number_format = fmt_moneda
+
+    for sheet in wb.worksheets:
+        for col in sheet.columns:
+            max_len = 0
+            col_letter = get_column_letter(col[0].column)
+            for cell in col:
+                if cell.coordinate in sheet.merged_cells:
+                    continue
+                val_str = str(cell.value or "")
+                if len(val_str) > max_len:
+                    max_len = len(val_str)
+            sheet.column_dimensions[col_letter].width = max(max_len + 5, 16)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    fecha_str = datetime.now().strftime("%Y-%m-%d")
+    return send_file(
+        output,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"Corte_Control_Gastos_{fecha_str}.xlsx",
+    )
+
+
+@app.route("/api/deuda_datos", methods=["GET"])
+@login_requerido
+def api_deuda_datos():
+    if session.get("rol") not in ("papa", "hijo"):
+        return jsonify({"error": "No autorizado"}), 403
+
+    conn = conectar_db()
+    hijo = conn.execute("SELECT id FROM usuarios WHERE usuario = 'hijo'").fetchone()
+    deuda_row = conn.execute("SELECT * FROM deuda_hijo WHERE usuario_id = ?", (hijo["id"],)).fetchone()
+    movs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, tipo, monto, motivo, fecha FROM movimientos_deuda WHERE deuda_id = ? ORDER BY fecha DESC, id DESC",
+            (deuda_row["id"],),
+        ).fetchall()
+    ]
+    conn.close()
+
+    cargos = sum(m["monto"] for m in movs if m["tipo"] == "cargo")
+    abonos = sum(m["monto"] for m in movs if m["tipo"] == "abono")
+    descuentos = sum(m["monto"] for m in movs if m["tipo"] == "descuento")
+    adeudo_total = float(deuda_row["adeudo_base"]) + cargos
+    saldo_restante = max(0.0, adeudo_total - abonos - descuentos)
+
+    return jsonify({
+        "rol": session.get("rol"),
+        "adeudo_base": float(deuda_row["adeudo_base"]),
+        "cargos_extra": cargos,
+        "adeudo_total": adeudo_total,
+        "abonos": abonos,
+        "descuentos": descuentos,
+        "saldo_restante": saldo_restante,
+        "actualizado_en": deuda_row["actualizado_en"],
+        "movimientos": movs,
+    })
+
+
+@app.route("/api/deuda_movimiento", methods=["POST"])
+@login_requerido
+def api_deuda_movimiento():
+    if session.get("rol") != "papa":
+        return jsonify({"ok": False, "error": "Solo papá puede registrar cargos, abonos o descuentos."}), 403
+
+    datos = request.get_json() or {}
+    accion = datos.get("accion")
+
+    conn = conectar_db()
+    hijo = conn.execute("SELECT id FROM usuarios WHERE usuario = 'hijo'").fetchone()
+    deuda_row = conn.execute("SELECT id FROM deuda_hijo WHERE usuario_id = ?", (hijo["id"],)).fetchone()
+    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    if accion == "fijar_base":
+        try:
+            nuevo_base = float(datos.get("adeudo_base", 0))
+        except (TypeError, ValueError):
+            conn.close()
+            return jsonify({"ok": False, "error": "Monto base inválido."}), 400
+        conn.execute(
+            "UPDATE deuda_hijo SET adeudo_base = ?, actualizado_en = ? WHERE id = ?",
+            (nuevo_base, ahora, deuda_row["id"]),
+        )
+        conn.commit()
+        conn.close()
+        return jsonify({"ok": True})
+
+    tipo = datos.get("tipo")
+    motivo = (datos.get("motivo") or "").strip()
+    try:
+        monto = float(datos.get("monto", 0))
+    except (TypeError, ValueError):
+        monto = 0
+
+    if tipo not in ("cargo", "abono", "descuento") or monto <= 0:
+        conn.close()
+        return jsonify({"ok": False, "error": "Tipo o monto inválido."}), 400
+
+    conn.execute(
+        "INSERT INTO movimientos_deuda (deuda_id, tipo, monto, motivo, fecha) VALUES (?, ?, ?, ?, ?)",
+        (deuda_row["id"], tipo, monto, motivo, ahora),
+    )
+    conn.execute("UPDATE deuda_hijo SET actualizado_en = ? WHERE id = ?", (ahora, deuda_row["id"]))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True}), 201
+
+
+if __name__ == "__main__":
+    app.run(debug=True, port=5000)
